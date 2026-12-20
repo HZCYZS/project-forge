@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Project Forge · 手绘造物（开发中）</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#ecf0ee;background:#101619;font:14px/1.5 "Segoe UI","Microsoft YaHei",sans-serif;--gold:#e7bf82;--line:#324044}header,section,footer,.row{display:flex;align-items:center;justify-content:space-between;gap:10px}header,footer{padding:16px 3vw;background:#131b1e;flex-wrap:wrap}header{border-bottom:1px solid var(--line)}strong{font:600 20px Georgia;letter-spacing:4px;color:var(--gold)}small{color:#a7bbbf;font-size:12px}header label{display:flex;align-items:center;gap:14px}button{background:#1c292e;border:1px solid #425156;border-radius:6px;color:#e2e9e8;padding:10px 14px;font:inherit;cursor:pointer}button:hover,button:focus-visible{border-color:var(--gold)}button[aria-pressed=true],#save{background:var(--gold);color:#211d16;border-color:var(--gold)}main{display:grid;grid-template-columns:310px 1fr;height:calc(100dvh - 145px);min-height:515px}aside{border-right:1px solid var(--line);display:flex;flex-direction:column;gap:10px;padding:22px 24px}h2{margin:0;font-size:17px}aside>div:first-child{align-items:baseline}canvas{display:block;width:100%;height:100%;touch-action:none;user-select:none}#paper{flex:1;min-height:170px;position:relative;border:1px solid #425156;border-radius:8px;overflow:hidden}canvas{position:absolute;inset:0}#pad{cursor:crosshair}#model{cursor:grab}#model:active{cursor:grabbing}section{position:relative;overflow:hidden}aside button{flex:1;padding:7px}footer{border-top:1px solid var(--line)}.row{gap:7px;flex-wrap:wrap}#label,#caption{pointer-events:none;position:absolute;left:4%;color:#a9bec1;letter-spacing:1px}#label{top:5%;font:12px monospace}#caption{bottom:5%}#label b{display:block;font:600 19px "Microsoft YaHei",sans-serif;color:#f4e9d8;margin-bottom:8px}#status{color:#a7c7be}body.stereo main,body.stage main{height:100dvh;min-height:0;display:block}body.stereo section,body.stage section{height:100%}body.stereo :is(header,aside,footer,#caption,#label),body.stage :is(header,aside,footer){display:none}
+@media(max-width:760px){main{display:flex;flex-direction:column-reverse;min-height:740px;height:auto}aside{padding:14px;min-height:350px;border-top:1px solid var(--line)}section{height:390px}#caption{font-size:11px}button{padding:8px}header,footer{padding:12px}#label b{font-size:16px}#label{top:3%}}
+#save{background:#1c292e;color:#e2e9e8;border-color:#425156}#compare,#again{background:#e7bf82;color:#211d16;border-color:#e7bf82}
+dialog{background:#10191e;color:#ecf0ee;border:1px solid #324044;padding:16px;border-radius:12px;width:min(1100px,91vw);box-sizing:border-box}dialog::backdrop{background:#030909dd}#pair{position:static;width:100%;height:min(50vh,42vw);margin:12px 0}#answer{color:#91d7cf;flex:1;min-width:130px}#duo h2{font-size:clamp(14px,2.2vw,22px)}
+@media(max-width:960px){main{height:calc(100dvh - 212px)}}
+</style>
+<header><label><strong>FORGE</strong> 手绘造物 <small>交互原型 · 开发中</small></label><div class="row"><button id="compare">双屏动作对比</button><button id="save">导出 OBJ</button><button id="stage">演示模式</button><button id="sbs">左右眼 SBS</button></div></header>
+<main><aside>
+<div class="row"><h2>绘制刃形</h2><small>01 / 轮廓</small></div>
+<small>在网格上沿纵向画半边，另一侧自动镜像。<br>左右两侧都能画，顶部保留尖端。</small>
+<div id="paper"><canvas id="pad" aria-label="画出轮廓"></canvas></div>
+<div class="row"><button id="p0">直刃</button><button id="p1">波刃</button><button id="p2">细刃</button></div>
+<div class="row"><button id="undo">撤销上笔</button><button id="reset">重置视角</button></div>
+</aside>
+<section><canvas id="model" aria-label="拖动旋转三维模型"></canvas>
+<div id="label"><b>立体预览</b><span id="stats"></span></div>
+<div id="caption">拖动旋转 · 空格切换响应 · R 回正 · Esc 退出演示</div></section></main>
+<footer><div class="row"><small>02 / 动作响应</small><button id="light" aria-pressed="true">轻快</button><button id="heavy" aria-pressed="false">沉缓</button><button id="play">回放同一动作</button></div>
+<div class="row"><small id="status">离线原型</small><button id="metal">切换材质</button><button id="load">导入参数</button><button id="sampleProfile">示例轮廓</button><input id="file" type="file" accept=".json" hidden></div></footer>
+<dialog id="duo">
+<div class="row"><h2>同一把剑，哪边显得更重？</h2><button id="exit">返回编辑</button></div>
+<canvas id="pair" aria-label="同一模型在两档响应速度下的对比"></canvas>
+<div class="row"><span id="answer" aria-live="polite"></span><button id="again">再看一次</button><button id="flip">交换左右</button></div>
+<small>两侧的造型、材质和动作指令相同，仅改变响应速度。此处为视觉对比，无物理力反馈。</small></dialog>
+<script>// Forge • right half-width samples, tip to guard. All dimensions are arbitrary.
+const Forge = (() => {
+  const N=48, clamp=(n,lo,hi)=>Math.max(lo,Math.min(hi,n));
+  function sample(knots){
+    return Array.from({length:N+1},(_,i)=>{
+      const y=i/N,j=Math.max(1,knots.findIndex(p=>p[0]>=y));
+      const [a,b]=knots[j-1],[c,d]=knots[j];
+      return i===0?0.006:clamp(b+(d-b)*(y-a)/(c-a),.025,.36)
+    })
+  }
+  function stroke(w,i,v,j,u){
+    const start=Math.min(i,j),end=Math.max(i,j);
+    for(let k=Math.max(1,start);k<=end;k++)
+      w[k]=clamp(i===j?u:v+(u-v)*(k-i)/(j-i),.025,.36);
+  }
+  function mesh(w) {
+    const points=[],faces=[];
+    // Join closed rings clockwise as seen from above. End caps use a fan.
+    function solid(rings, surface) {
+      const n=rings[0].length, a=points.length;
+      const tri=(i,j,k,m)=>faces.push({i,j,k,m});
+      rings.forEach((r,y)=>{
+        const t=points.length; points.push(...r);
+        if(!y)return;
+        for(let i=0;i<n;i++){
+          const j=(i+1)%n, m=surface(i,y);
+          tri(t-n+i,t+i,t+j,m);tri(t-n+i,t+j,t-n+j,m)
+        }
+      });
+      const end=points.length-n;
+      for(let k=1;k<n-1;k++){
+        tri(a,a+k,a+k+1,surface(0,0));
+        tri(end,end+k+1,end+k,surface(0,rings.length-1))
+      }
+    }
+    const blade=w.map((x,i)=>{
+      const y=1.34-i/N*1.94,z=Math.min(x*.66,.065);
+      return [[-x,y,0],[-x*.68,y,z*.64],[0,y,z],[x*.68,y,z*.64],[x,y,0],[x*.68,y,-z*.64],[0,y,-z],[-x*.68,y,-z*.64]]
+    });
+    solid(blade,i=>[0,3,4,7].includes(i)?'edge':'steel');
+    const ring=(y,x,z,n=8)=>Array.from({length:n},(_,i)=>{
+      const t=2*Math.PI*i/n;return [x*Math.cos(t),y,-z*Math.sin(t)]
+    });
+    function fitting(list,m){ solid(list.map(x=>ring(...x)),()=>m) }
+    fitting([[-.566,.32,.079],[-.61,.455,.105],[-.665,.402,.08],[-.70,.104,.068]],'gold');
+    fitting([[-.68,.08,.08],[-.76,.071,.071],[-1.12,.059,.059],[-1.17,.077,.077]],'grip');
+    for(let i=0;i<7;i++){let y=-.76-i*.054,r=.074-i*.0015;fitting([[y,r,r],[y-.012,r,r]],'wire')}
+    fitting([[-1.14,.076,.076],[-1.21,.115,.115],[-1.31,.055,.055],[-1.34,.02,.02]],'gold');
+    fitting([[-.51,.016,.016],[-.625,.118,.134],[-.745,.016,.016]],'gem');
+    return {points,faces};
+  }
+  function obj({points,faces}){
+    return ['# Forge | Y up | symmetric profile',...points.map(v=>'v '+v.map(x=>x.toFixed(6)).join(' ')),
+      ...faces.map(({i,j,k})=>'f '+[i+1,j+1,k+1].join(' '))].join('\n')+'\n'
+  }
+  function spin([x,y,z],yaw,pitch,roll){
+    let c=Math.cos(yaw),s=Math.sin(yaw);
+    [x,z]=[c*x+s*z,-s*x+c*z];
+    c=Math.cos(pitch);s=Math.sin(pitch);
+    [y,z]=[c*y-s*z,s*y+c*z];
+    c=Math.cos(roll);s=Math.sin(roll);
+    return [x*c-y*s,x*s+y*c,z];
+  }
+  function normal(a,b,c){
+    const x=b[0]-a[0],y=b[1]-a[1],z=b[2]-a[2],u=c[0]-a[0],v=c[1]-a[1],w=c[2]-a[2];
+    const n=[y*w-z*v,z*u-x*w,x*v-y*u],len=Math.hypot(...n)||1;
+    return n.map(i=>i/len)
+  }
+  // Zero disparity at z=0. Parallel camera axes, off-axis stereo projection.
+  function project([x,y,z],eye){const d=5.8,k=d/(d-z);return [(x-eye)*k+eye,y*k]}
+  // Critically damped second-order response, exact step for a constant target.
+  function step([q,v],target,dt,rate){
+    const a=q-target,b=v+rate*a,k=Math.exp(-rate*dt);
+    return [target+(a+b*dt)*k,(v-rate*b*dt)*k]
+  }
+  const sets=[
+    [[0,0],[.16,.135],[.64,.126],[.83,.157],[.89,.105],[.94,.144],[1,.14]],
+    [[0,0],[.2,.228],[.35,.155],[.47,.24],[.55,.182],[.82,.26],[.93,.16],[1,.198]],
+    [[0,0],[.13,.08],[.25,.125],[.32,.09],[.65,.12],[.84,.095],[1,.149]]
+  ];
+  return {N,clamp,sample,stroke,mesh,obj,spin,normal,project,step,sets};
+})();
+if(typeof module!=='undefined')module.exports=Forge;
+</script><script>'use strict';
+const $=id=>document.getElementById(id);
+const {N,sample,stroke,mesh,obj,spin,normal,project,step,sets,clamp}=Forge;
+const pad=$('pad'), model=$('model');
+let w=sample([[0,0],[0.08,0.12],[0.21,0.21],[0.48,0.09],[0.73,0.13],[0.79,0.20],[0.82,0.11],[0.94,0.16],[1,0.13]]),solid=mesh(w),undo=[],hue=0,heavy=false,stereo=false,dirty=true,replay=null;
+let target,pose;
+function home(){
+ target=[-.5,.14,-.32];pose=target.map(q=>[q,0]);dirty=true;replay=null;
+}
+home();
+function resize(canvas){
+ const r=canvas.getBoundingClientRect(),s=Math.min(devicePixelRatio||1,2);
+ canvas.width=Math.round(r.width*s);canvas.height=Math.round(r.height*s);
+}
+function grid(){
+ const c=pad.getContext('2d'),W=pad.width,H=pad.height;
+ c.fillStyle='#182226';c.fillRect(0,0,W,H);
+ c.lineWidth=1;c.strokeStyle='#29383d';c.beginPath();
+ for(let i=-5;i<=5;i++){let x=W*(.5+i*.1);c.moveTo(x,0);c.lineTo(x,H)}
+ for(let j=0;j<=16;j++){c.moveTo(0,H*j/16);c.lineTo(W,H*j/16)}
+ c.stroke();
+ c.beginPath();w.forEach((v,i)=>c.lineTo(W*(.5+v*1.18),i/N*H));
+ for(let i=N;i>=0;i--)c.lineTo(W*(.5-w[i]*1.18),i/N*H);
+ c.closePath();c.fillStyle='#385258';c.fill();c.strokeStyle='#f4cc8c';c.lineWidth=3;c.stroke();
+ c.strokeStyle='#aeddda';c.lineWidth=1.5;c.setLineDash([7,7]);c.beginPath();c.moveTo(W/2,0);c.lineTo(W/2,H);c.stroke();c.setLineDash([]);
+}
+function update(){grid();solid=mesh(w);dirty=true}
+function remember(){undo.push([...w]);if(undo.length>30)undo.shift()}
+function bindDrag(canvas,fn){
+ let active=null;
+ canvas.onpointerdown=e=>{if(active!==null)return;active=e.pointerId;canvas.setPointerCapture(active);fn(e,true)};
+ canvas.onpointermove=e=>{if(e.pointerId===active)fn(e,false)};
+ canvas.onlostpointercapture=()=>{active=null}
+}
+let prev;
+bindDrag(pad,(e,start)=>{
+ const r=pad.getBoundingClientRect(),t=clamp(Math.round((e.clientY-r.top)/r.height*N),1,N),
+ v=Math.abs((e.clientX-r.left)/r.width-.5)/1.18;
+ if(start){remember();prev=[t,v]}
+ stroke(w,prev[0],prev[1],t,v);prev=[t,v];update()
+});
+let drag;
+bindDrag(model,(e,start)=>{
+ replay=null;
+ if(start)drag=[e.clientX,e.clientY,...target];
+ target[0]=drag[2]+(e.clientX-drag[0])*.012;
+ target[1]=clamp(drag[3]+(e.clientY-drag[1])*.01,-1.5,1.5)
+});
+const palette={steel:[121,172,192],edge:[190,218,219],grip:[50,56,63],gold:[209,157,87],wire:[151,108,71],gem:[45,185,178]};
+function renderView(c,W,H,eye,angles){
+ const bg=c.createRadialGradient(W*.5,H*.46,0,W*.5,H*.54,Math.max(W,H)*.63);
+ bg.addColorStop(0,'#28434b');bg.addColorStop(.63,'#132126');bg.addColorStop(1,'#0e1518');
+ c.fillStyle=bg;c.fillRect(0,0,W,H);
+ const scale=Math.min(H/3.33,W/3.12);
+ c.strokeStyle='#ffffff14';c.lineWidth=1;
+ for(let r of [.89,1.15,1.21]){c.beginPath();c.arc(W/2,H/2,scale*r,0,2*Math.PI);c.stroke()}
+ for(let i=0;i<72;i++){
+   let x=Math.cos(i*Math.PI/36)*scale,y=Math.sin(i*Math.PI/36)*scale;
+   c.beginPath();c.moveTo(W/2+x*1.15,H/2+y*1.15);c.lineTo(W/2+x*(i%6?1.168:1.21),H/2+y*(i%6?1.168:1.21));c.stroke()
+ }
+ const p=solid.points.map(v=>spin(v,...angles)),xy=p.map(v=>project(v,eye));
+ const sorted=[];
+ for(const f of solid.faces){
+   const a=p[f.i],b=p[f.j],d=p[f.k],n=normal(a,b,d);
+   if(n[0]*(eye-a[0])-n[1]*a[1]+n[2]*(5.8-a[2])<=0)continue;
+   sorted.push({f,n,z:a[2]+b[2]+d[2]})
+ }
+ sorted.sort((a,b)=>a.z-b.z);
+ for(const {f,n} of sorted){
+   const [x,y,z]=n,diff=Math.max(0,-.55*x+.64*y+.54*z),spec= Math.pow(Math.max(0,-.35*x+.3*y+.886*z),18);
+   const base=hue&&['edge','steel'].includes(f.m)?(f.m==='edge'?[255,210,154]:[200,97,57]):palette[f.m];
+   const rgb=base.map(u=>Math.min(255,Math.round(u*(.36+.71*diff+.27*Math.abs(x))+spec*92)));
+   c.fillStyle=c.strokeStyle='rgb('+rgb.join(',')+')';c.lineWidth=.75;
+   c.beginPath();for(const k of [f.i,f.j,f.k])c.lineTo(W*.5+scale*xy[k][0],H*.5-scale*xy[k][1]);
+   c.closePath();c.fill();c.stroke();
+ }
+}
+function draw(){
+ const c=model.getContext('2d'),width=model.width,height=model.height;
+ for(const eye of (stereo?[-.08,.08]:[0])){
+   c.save();
+   const box=stereo?width/2:width;
+   // The two eye frames each target 16:9 even on a half-width SBS display.
+   const W=stereo?height*16/9:width;
+   c.translate(eye>0?box:0,0);c.beginPath();c.rect(0,0,box,height);c.clip();c.scale(box/W,1);
+   renderView(c,W,height,eye,pose.map(a=>a[0]));c.restore();
+ }
+ $('stats').textContent=solid.faces.length+' TRI  /  '+(heavy?'沉缓':'轻快')+'  /  '+(hue?'赤铜':'冷钢')
+}
+function weight(v){
+ heavy=v;dirty=true;
+ $('light').setAttribute('aria-pressed',String(!v));$('heavy').setAttribute('aria-pressed',String(v));
+}
+let last=performance.now();
+function frame(now){
+ let dt=Math.min(.05,Math.max(0,(now-last)/1000));last=now;
+ if(replay!==null){
+   let t=(now-replay)/1000;
+   if(t<.35)target=[-.5,.14,-.32];
+   else if(t<1.1)target=[1.05,-.22,1.02];
+   else if(t<1.9)target=[-1,.32,-.91];
+   else{target=[-.5,.14,-.32];replay=null}
+ }
+ for(let i=0;i<3;i++){
+   let p=pose[i];
+   if(Math.abs(p[0]-target[i])+Math.abs(p[1])>.00005){
+     pose[i]=step(p,target[i],dt,heavy?6:25);dirty=true
+   }
+ }
+ if(dirty){draw();dirty=false}
+ requestAnimationFrame(frame)
+}
+function fit(){resize(model);if(!document.body.className){resize(pad);grid()} dirty=true}
+window.addEventListener('resize',fit);
+function enter(kind){
+ document.body.className=kind;stereo=kind==='stereo';fit();
+ if(document.documentElement.requestFullscreen)document.documentElement.requestFullscreen().catch(()=>{});
+}
+function leave(){
+ stereo=false;document.body.className='';fit();
+ if(document.fullscreenElement)document.exitFullscreen().catch(()=>{})
+}
+document.addEventListener('fullscreenchange',()=>{if(!document.fullscreenElement)leave()});
+model.ondblclick=()=>{if(document.body.className)leave()};
+$('stage').onclick=()=>enter('stage');$('sbs').onclick=()=>enter('stereo');
+$('reset').onclick=home;$('undo').onclick=()=>{if(undo.length){w=undo.pop();update()}};
+for(let i=0;i<3;i++)$('p'+i).onclick=()=>{remember();w=sample(sets[i]);update()};
+$('light').onclick=()=>weight(false);$('heavy').onclick=()=>weight(true);
+$('play').onclick=()=>{home();replay=performance.now()};
+$('metal').onclick=()=>{hue=1-hue;dirty=true};
+window.addEventListener('keydown',e=>{
+ if($('duo').open)return; if(e.key==='Escape')leave();
+ if(e.code==='Space'){e.preventDefault();if(!e.repeat)weight(!heavy)}
+ if(e.code==='KeyR')home();
+ if(e.code==='KeyP')$('play').onclick()
+});
+$('save').onclick=()=>{
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([obj(solid)],{type:'text/plain'}));
+ a.download='Forge.obj';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000)
+};
+$('load').onclick=()=>$('file').click();
+$('file').onchange=async e=>{
+ try{
+   const file=e.target.files[0];if(!file)return;if(file.size>4096)throw Error();
+   const k=JSON.parse(await file.text());
+   if(!Array.isArray(k)||k.length<2||k.length>24||k.some((p,i)=>!Array.isArray(p)||p.length!==2||!p.every(Number.isFinite)||p[0]<0||p[0]>1||p[1]<0||p[1]>.36||(i&&p[0]<=k[i-1][0]))||k[0][0]!==0||k[k.length-1][0]!==1)throw Error();
+   remember();w=sample(k);update();$('status').textContent='已导入轮廓参数'
+ }catch{$('status').textContent='导入失败，请使用轮廓 JSON'}finally{e.target.value=''}
+};
+
+$("sampleProfile").onclick=()=>{remember();w=sample([[0,0],[0.08,0.12],[0.21,0.21],[0.48,0.09],[0.73,0.13],[0.79,0.20],[0.82,0.11],[0.94,0.16],[1,0.13]]);update();$("status").textContent="已载入示例轮廓"};
+
+const duo=$('duo'),pair=$('pair');
+let flip=false, generation=0;
+function motion(t,rate){
+ const S=[-.5,.14,-.32],T=[1.05,-.22,1.02],U=[-1,.32,-.91];
+ let q=S.map(s=>[s,0]);
+ for(let [a,b,r] of [[0,.35,S],[.35,1.1,T],[1.1,1.9,U],[1.9,3.5,S]]){
+   if(t>a)q=q.map((p,i)=>step(p,r[i],Math.min(t,b)-a,rate))
+ }
+ return q.map(p=>p[0])
+}
+function compare(){
+ if(!duo.open)duo.showModal();
+ const id=++generation,start=performance.now();
+ const c=pair.getContext('2d');
+ function render(now){
+   if(!duo.open||generation!==id)return;
+   const t=Math.max(0,(now-start)/1000),u=t%3.5;
+   const s=Math.min(2,devicePixelRatio||1),r=pair.getBoundingClientRect();
+   const width=2*Math.floor(s*r.width/2),height=Math.floor(s*r.height);
+   if(!width||!height){requestAnimationFrame(render);return}
+   if(pair.width!==width||pair.height!==height){pair.width=width;pair.height=height}
+   const box=width/2;
+   for(let k=0;k<2;k++){
+     const slow=!!k!==flip;
+     c.save();c.translate(k*box,0);c.beginPath();c.rect(0,0,box,height);c.clip();
+     renderView(c,box,height,0,motion(u,slow?6:25));
+     c.fillStyle='#f4cf8a';c.font='bold '+Math.max(12*s,Math.min(22*s,box*.05))+'px sans-serif';
+     c.fillText((k?'B':'A')+(t<3.5?'':(slow?'  沉缓':'  轻快')),12*s,29*s);c.restore()
+   }
+   $('answer').textContent=t<3.5?'先观察换向和停顿，再看第二遍揭晓。':(flip?'A 响应较慢，B 较快。':'A 响应较快，B 较慢。')+'你感受到的是重量，还是延迟？';
+   if(t<6.97)requestAnimationFrame(render)
+ }
+ requestAnimationFrame(render)
+}
+$('compare').onclick=compare;$('exit').onclick=()=>duo.close();
+$('again').onclick=compare;$('flip').onclick=()=>{flip=!flip;compare()};
+duo.onclose=()=>generation++;
+fit();requestAnimationFrame(frame);
+</script>
+</html>
